@@ -207,7 +207,7 @@ details summary{cursor:pointer;font-weight:700;color:var(--muted);font-size:12px
         <div class="drop" id="dropzone">
           <div>Перетащите видео, фото или аудио сюда</div>
           <button class="btn sm primary" id="btn-import">Импортировать файлы</button>
-          <input type="file" id="file-input" multiple accept="video/*,audio/*,image/*" hidden>
+          <input type="file" id="file-input" multiple accept="video/*,audio/*,image/*,.srt,.vtt" hidden>
         </div>
         <div class="bin" id="bin"></div>
         <p class="note" id="bin-empty"></p>
@@ -220,6 +220,18 @@ details summary{cursor:pointer;font-weight:700;color:var(--muted);font-size:12px
       <div class="tabbody" data-pane="text" hidden>
         <div class="h">Шаблоны</div>
         <div class="presets" id="text-presets"></div>
+        <div class="h">Субтитры из речи</div>
+        <p class="note">Выделите видео- или аудиоклип с голосом. Речь распознаётся прямо в браузере, файл никуда не отправляется. При первом запуске скачивается модель распознавания (от 80 МБ).</p>
+        <div class="row" style="margin-top:6px">
+          <select class="sel" id="asr-lang" aria-label="Язык речи" style="height:26px"><option value="ru">Русский</option><option value="en">Английский</option><option value="auto">Определить сам</option></select>
+          <select class="sel" id="asr-model" aria-label="Качество распознавания" style="height:26px"><option value="base">Быстро</option><option value="small">Точнее (медленнее)</option></select>
+        </div>
+        <div class="row" style="margin-top:6px"><button class="btn sm primary" id="btn-asr">Субтитры из речи</button><button class="btn sm" id="btn-asr-stop" hidden>Стоп</button></div>
+        <div class="note" id="asr-status" aria-live="polite" style="margin-top:6px"></div>
+        <div class="h">Импорт субтитров</div>
+        <p class="note">Файл .srt или .vtt (например, из Whisper или YouTube) встанет на таймлайн по своим таймкодам.</p>
+        <button class="btn sm" id="btn-srt">Импортировать .srt / .vtt</button>
+        <input type="file" id="srt-input" accept=".srt,.vtt,text/vtt" hidden>
         <div class="h">Субтитры из текста</div>
         <textarea class="ta" id="subs-input" aria-label="Строки субтитров">Привет! Это NeCap.
 Каждая строка — отдельный субтитр.
@@ -377,15 +389,18 @@ add media m1 [at T] [dur T] [track v1]     # m1 — id файла из спис�
 add sfx whoosh|boom|ding|tada|fail|pop|click [at T]   # встроенные звуки
 # Размытие и камера всегда действуют на готовый кадр целиком, на какой бы дорожке ни лежали.
 add blur [x 0.5 y 0.5 w 0.3 h 0.2] [amount 20] [mode blur|pixel|fill] [color #000] [radius 0.1] [at T] [dur T]   # скрыть имя, лицо, ключ
+#   dur end — до конца проекта, и клип будет сам тянуться, если ролик станет длиннее: add blur x .1 y .1 w .2 h .1 at 0 dur end
 add camera x 0.7 y 0.3 [zoom 2] [ramp 0.5] [at T] [dur T]   # плавно приблизить точку кадра (x,y — центр), и обратно
 captions "Строка 1|Строка 2|Строка 3" [at T] [each 2.5] [size 40] [y 0.85]   # субтитры подряд
+autocaptions <клип> [lang ru|en|auto] [model base|small]   # субтитры из речи (распознавание в браузере; идёт в фоне, смотрите журнал)
+srt "1\\n00:00:01,000 --> 00:00:03,000\\nТекст" [at T]   # вставить субтитры из текста .srt/.vtt (можно и файлом во вкладке «Текст»)
 split [клип] [at T]          # без клипа — режет выделенный или все клипы под курсором
 delete <клип> | ripple <клип> (удалить и сдвинуть всё после) | duplicate <клип>
 select c1 [c2 c3 ...] | deselect
 move <клип> to T [track v2]
 trim <клип> [start T] [end T]   # новые границы клипа на таймлайне
-detach <клип>                   # отделить звук видео на аудиодорожку; видео и звук остаются связаны:
-                                #   режутся, двигаются, обрезаются и удаляются вместе
+detach <клип> [клип ...] | detach all   # отделить звук (у выделенных, у перечисленных или у всех видео); видео и звук остаются связаны:
+                                #   режутся, двигаются (move, set start, trim), обрезаются и удаляются вместе
 unlink <клип>                   # разорвать связь видео и его звука
 silence <клип> [threshold -40] [min 0.5] [pad 0.1]   # вырезать паузы тише порога (дБ), остальное подъедет
 transition <клип> fade|black|white|slide|whip|zoom|none [dur 0.5]   # переход в начале клипа от предыдущего на той же дорожке
@@ -443,6 +458,9 @@ const track = id => S.p.tracks.find(t => t.id===id);
 const isVisual = type => type!=="audio";
 const end = c => c.start + c.dur;
 function duration(){ let d=0; for (const c of S.p.clips) d=Math.max(d,end(c)); return d; }
+// end of everything except clips stretched "until the end" (they follow it)
+function contentEnd(){ let d=0; for (const c of S.p.clips) if (!c.untilEnd) d=Math.max(d,c.start+c.dur); return d || 5; }
+function syncUntilEnd(){ const e=contentEnd(); for (const c of S.p.clips) if (c.untilEnd) c.dur=Math.max(0.1,e-c.start); }
 function fmt(t){ t=Math.max(0,t); const m=Math.floor(t/60), s=t-m*60; return String(m).padStart(2,"0")+":"+s.toFixed(2).padStart(5,"0"); }
 function parseTime(v){
   if (v==null) return NaN;
@@ -478,7 +496,7 @@ function normSel(){
 }
 function selIds(){ normSel(); return S.sel ? [...S.selSet] : []; }
 function changed(opts={}){
-  normSel(); renderTimeline(); if (!opts.keepInspector) renderInspector(); updateState(); updateButtons();
+  syncUntilEnd(); normSel(); renderTimeline(); if (!opts.keepInspector) renderInspector(); updateState(); updateButtons();
   $("#project-name").value = S.p.name; $("#ratio").value = S.p.ratio;
   clearTimeout(saveTimer); saveTimer=setTimeout(()=>{ try{ localStorage.setItem("necap.project", JSON.stringify(S.p)); }catch(e){} },400);
 }
@@ -486,7 +504,7 @@ function updateButtons(){
   $("#btn-undo").disabled=!S.undo.length; $("#btn-redo").disabled=!S.redo.length;
   const has=!!S.sel; for (const b of ["#btn-dup","#btn-del","#btn-ripple"]) $(b).disabled=!has;
   const c=S.sel&&clip(S.sel); const m=c&&mediaFor(c);
-  $("#btn-detach").disabled=!(c&&c.type==="video"&&m&&!m.noAudio&&(c.volume??1)>0);
+  $("#btn-detach").disabled=!selIds().some(id=>{ const x=clip(id), mm=x&&mediaFor(x); return x&&x.type==="video"&&mm&&!mm.noAudio&&(x.volume??1)>0; });
   $("#btn-silence").disabled=!(c&&(c.type==="video"||c.type==="audio")&&m&&m.rms);
 }
 
@@ -498,25 +516,28 @@ function kindOf(file){ const t=file.type||""; if(t.startsWith("video")) return "
 const IDB=(()=>{ let dbp=null;
   const db=()=> dbp||(dbp=new Promise((res,rej)=>{ try{ const r=indexedDB.open("necap",1); r.onupgradeneeded=()=>r.result.createObjectStore("media"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } }));
   const run=(mode,fn)=>db().then(d=>new Promise((res,rej)=>{ const t=d.transaction("media",mode); const q=fn(t.objectStore("media")); t.oncomplete=()=>res(q&&q.result); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); }));
-  return { put:(id,v)=>run("readwrite",s=>s.put(v,id)).catch(()=>{}), get:id=>run("readonly",s=>s.get(id)).catch(()=>null),
+  return { put:(id,v)=>run("readwrite",s=>s.put(v,id)).then(()=>true).catch(()=>false), get:id=>run("readonly",s=>s.get(id)).catch(()=>null),
     del:id=>run("readwrite",s=>s.delete(id)).catch(()=>{}), keys:()=>run("readonly",s=>s.getAllKeys()).catch(()=>[]) };
 })();
 async function createMedia(id,name,kind,blob){
   const m={id,name,kind,file:blob,url:URL.createObjectURL(blob),duration:0,thumb:null};
   if (kind==="image"){ m.img=await loadImg(m.url); m.thumb=m.url; m.w=m.img.naturalWidth; m.h=m.img.naturalHeight; }
-  else { await probe(m); if (blob.size<400e6) await analyzeAudio(m); else m.noWave=true; }
+  else { await probe(m); if (blob.size<=BIG_FILE) await analyzeAudio(m); else m.noWave=true; }
   S.media[id]=m; S.p.mediaMeta[id]={name,kind,duration:m.duration};
   return m;
 }
 async function importFiles(files,{autoAdd=false}={}){
   let n=0; const ids=[];
   for (const f of files){
+    if (/\.(srt|vtt)$/i.test(f.name)){ await importSubsFile(f); continue; }
     const kind=kindOf(f); if(!kind){ toast("Формат не поддерживается: "+f.name); continue; }
     // reuse id if the project references a missing file with the same name
     let id = Object.keys(S.p.mediaMeta).find(k => S.p.mediaMeta[k].name===f.name && !S.media[k]);
     if (!id){ id="m"+(S.p.nextMedia++); while(S.media[id]||S.p.mediaMeta[id]) id="m"+(S.p.nextMedia++); }
-    try{ await createMedia(id,f.name,kind,f); }catch(e){ toast("Не удалось открыть "+f.name); continue; }
-    IDB.put(id,{name:f.name,kind,blob:f});
+    if (f.size>BIG_FILE) toast(`«${f.name}» большой (${(f.size/1e9).toFixed(1)} ГБ): видео не грузится в память целиком и работает, но волны звука и «Вырезать тишину» для него не будет`);
+    if (f.size>4e9) toast(`«${f.name}» больше 4 ГБ — браузер может не справиться. Лучше сжать или разрезать файл заранее`);
+    try{ await createMedia(id,f.name,kind,f); }catch(e){ toast("Не удалось открыть "+f.name+(kind==="video"?": браузер не умеет этот формат видео (попробуйте MP4 H.264)":"")); continue; }
+    IDB.put(id,{name:f.name,kind,blob:f}).then(ok=>{ if (ok===false) toast(`«${f.name}» не поместился в хранилище браузера — после перезагрузки его нужно будет импортировать снова`); });
     ids.push(id); n++;
   }
   if (autoAdd && ids.length){ snapshot(); for (const id of ids){ try{ addMedia(id); }catch(e){} } seek(0); requestAnimationFrame(()=>{ $("#btn-fit").click(); }); }
@@ -546,12 +567,15 @@ function computePeaks(buf){
   return {peaks,rms,peakRate:rate};
 }
 async function analyzeAudio(m){
+  // decoded at 8 kHz: enough for the waveform and silence detection, ~6x less memory than 48 kHz
   try{
-    decodeCtx = decodeCtx || new OfflineAudioContext(2,1,48000);
-    const buf=await decodeCtx.decodeAudioData(await m.file.arrayBuffer());
+    const ctx=new OfflineAudioContext(1,1,8000);
+    const buf=await ctx.decodeAudioData(await m.file.arrayBuffer());
     Object.assign(m,computePeaks(buf));
-    if (buf.duration<900) m.buffer=buf;
-  }catch(e){ m.noAudio=true; }
+  }catch(e){
+    if (e && /memory|allocation|RangeError/i.test(String(e.name)+String(e.message))){ m.noWave=true; toast("Не хватило памяти на волну звука «"+m.name+"». Видео работает, но без волны и вырезания тишины"); }
+    else m.noAudio=true;
+  }
 }
 function loadImg(url){ return new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=url; }); }
 function probe(m){
@@ -983,7 +1007,7 @@ content.addEventListener("pointermove", e=>{
   } else {
     let ne=end(o)+dt; const sn=snapTime(ne,c.id); ne=sn.t; snapped=sn.snapped;
     ne=Math.max(o.start+0.1,ne); if (hasSrc) ne=Math.min(ne, o.start+(srcDur-o.in)/o.speed);
-    c.dur=ne-o.start;
+    c.dur=ne-o.start; delete c.untilEnd;
   }
   drag.el.style.left=(c.start*S.pps)+"px"; drag.el.style.width=Math.max(4,c.dur*S.pps)+"px";
   if (drag.trimPartner){ const pc=clip(drag.trimPartner.id); if (pc){ pc.start=c.start; pc.dur=c.dur; pc.in=c.in; const pe=drag.trimPartner.el;
@@ -1066,6 +1090,13 @@ function partner(c){
   }
   return null;
 }
+// keep a linked pair in step after c's timing changed (before = c's old timing)
+function followPartner(c,before){
+  const p=partner(c); if (!p) return;
+  const aligned=Math.abs(p.start-before.start)<0.01 && Math.abs(p.dur-before.dur)<0.01;
+  if (aligned){ p.start=c.start; p.dur=c.dur; p.in=c.in; p.speed=c.speed; }
+  else p.start=Math.max(0,p.start+(c.start-before.start));
+}
 function linkPair(a,b){ if (a&&b){ a.link=b.id; b.link=a.id; } }
 function withLinks(ids){ const out=new Set(ids); for (const id of ids){ const p=partner(clip(id)); if (p) out.add(p.id); } return [...out]; }
 function splitOne(c,t){
@@ -1106,6 +1137,11 @@ function rippleDelete(ids){
   list.forEach(c=>deleteClip(c.id));
   let total=0; for (const [a,b] of merged.reverse()){ shiftAfter(b,-(b-a)); total+=b-a; }
   return total;
+}
+function detachMany(list){
+  const made=[], skipped=[];
+  for (const c of list){ if (!c) continue; try{ const a=detachAudio(c); made.push({video:c.id,audio:a.id}); }catch(e){ skipped.push(c.id+" — "+e.message.toLowerCase()); } }
+  return {made,skipped};
 }
 function detachAudio(c){
   if (!c||c.type!=="video") throw new Error("Звук можно отделить только у видеоклипа");
@@ -1194,11 +1230,88 @@ function addCaptions(lines,{at=S.t,each=2.5,...props}={}){
   return made;
 }
 
+/* ============ subtitles: .srt/.vtt and speech recognition ============ */
+function parseSubs(text){
+  const out=[]; const ts=s=>{ const m=s.trim().replace(",",".").match(/(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)/); return m? (+(m[1]||0))*3600+(+m[2])*60+(+m[3]) : NaN; };
+  for (const block of String(text).replace(/\r/g,"").split(/\n\s*\n/)){
+    const lines=block.split("\n").filter(l=>l.trim()!==""); const i=lines.findIndex(l=>l.includes("-->")); if (i<0) continue;
+    const [a,b]=lines[i].split("-->"); const s0=ts(a), s1=ts(b.split(/\s+/).filter(Boolean)[0]||"");
+    const txt=lines.slice(i+1).join("\n").replace(/<[^>]+>/g,"").trim(); if (!txt||isNaN(s0)||isNaN(s1)||s1<=s0) continue;
+    out.push({start:s0,end:s1,text:txt});
+  }
+  return out;
+}
+const CAPTION_STYLE={size:40,weight:700,y:0.85,anim:"fade",bg:"#00000088",shadow:0};
+function placeCaptions(items,{offset=0,...props}={}){
+  if (!items.length) return [];
+  const s0=offset+items[0].start, s1=offset+items[items.length-1].end;
+  const tr=freeTrack("text",s0,s1-s0); const made=[];
+  for (const it of items) made.push(addClip("text",{...CAPTION_STYLE,...props,text:it.text,start:offset+it.start,dur:Math.max(0.3,it.end-it.start),track:tr}));
+  return made;
+}
+// split recognized segments into short readable lines (~42 characters)
+function toLines(chunks,maxLen=42){
+  const out=[];
+  for (const ch of chunks){
+    const text=(ch.text||"").trim(); let [a,b]=ch.timestamp||[]; if (!text||a==null) continue; if (b==null||b<=a) b=a+Math.max(1,text.length*0.06);
+    if (text.length<=maxLen){ out.push({start:a,end:b,text}); continue; }
+    const words=text.split(/\s+/), lines=[]; let cur="";
+    for (const w of words){ if ((cur+" "+w).trim().length>maxLen && cur){ lines.push(cur); cur=w; } else cur=(cur+" "+w).trim(); } if (cur) lines.push(cur);
+    const total=lines.reduce((s,l)=>s+l.length,0); let t=a;
+    for (const l of lines){ const d=(b-a)*l.length/total; out.push({start:t,end:t+d,text:l}); t+=d; }
+  }
+  return out;
+}
+const TRANSFORMERS_URL="https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2/dist/transformers.min.js";
+let asrPipe={}, S_job=null;
+async function loadASR(model,onStatus){
+  if (asrPipe[model]) return asrPipe[model];
+  const T=await import(TRANSFORMERS_URL);
+  T.env.allowLocalModels=false;
+  const files={};
+  const p=await T.pipeline("automatic-speech-recognition","onnx-community/whisper-"+model,{dtype:"q8",device:"wasm",
+    progress_callback:e=>{ if (e.status==="progress"&&e.file){ files[e.file]=[e.loaded||0,e.total||0]; const L=Object.values(files).reduce((s,x)=>s+x[0],0), Tt=Object.values(files).reduce((s,x)=>s+x[1],0);
+      onStatus(`Загрузка модели распознавания: ${Tt?Math.round(L/Tt*100):0}% (${(L/1e6).toFixed(0)} из ${(Tt/1e6).toFixed(0)} МБ). Один раз, потом из кеша браузера.`); } }});
+  asrPipe[model]=p; return p;
+}
+async function clipAudio16k(c){
+  const m=mediaFor(c); if (!m||!m.file) throw new Error("у клипа нет файла — импортируйте его");
+  if (m.noAudio) throw new Error("в файле нет звука");
+  if (m.file.size>AUDIO_DECODE_LIMIT) throw new Error("файл слишком большой для распознавания в браузере. Отделите звук в отдельный файл (например, ffmpeg -i видео.mp4 -vn -ac 1 звук.m4a), импортируйте его и распознайте");
+  const ctx=new OfflineAudioContext(1,1,16000); const buf=await ctx.decodeAudioData(await m.file.arrayBuffer());
+  const a=Math.max(0,Math.floor(c.in*16000)), b=Math.min(buf.length,Math.ceil((c.in+c.dur*c.speed)*16000)), out=new Float32Array(Math.max(0,b-a));
+  for (let ch=0; ch<buf.numberOfChannels; ch++){ const d=buf.getChannelData(ch); for (let i=0;i<out.length;i++) out[i]+=d[a+i]/buf.numberOfChannels; }
+  return out;
+}
+async function autoCaptions(c,{lang="ru",model="base",onStatus=()=>{}}={}){
+  if (!c||(c.type!=="video"&&c.type!=="audio")) throw new Error("Выделите видео- или аудиоклип с голосом");
+  if (S_job) throw new Error("Распознавание уже идёт");
+  const job=S_job={clip:c.id,status:"подготовка",aborted:false};
+  const say=t=>{ job.status=t; onStatus(t); updateState(); };
+  try{
+    say("Читаю звук клипа…"); const audio=await clipAudio16k(c);
+    if (!audio.length) throw new Error("клип пустой");
+    let asr; try{ asr=await loadASR(model,say); }
+    catch(e){ throw new Error("не удалось загрузить модель распознавания. Нужен интернет; в окне Claude браузер не пускает страницу к серверу с моделью — откройте скачанный файл necap.html. Или импортируйте готовые субтитры .srt"); }
+    if (job.aborted) throw new Error("остановлено");
+    say(`Распознаю речь (${fmt(audio.length/16000)})… Это может занять несколько минут, вкладку можно не трогать.`);
+    const opts={return_timestamps:true,chunk_length_s:30,stride_length_s:5,task:"transcribe"}; if (lang!=="auto") opts.language= lang==="ru"?"russian":lang==="en"?"english":lang;
+    const r=await asr(audio,opts);
+    if (job.aborted) throw new Error("остановлено");
+    const lines=toLines(r.chunks||[{timestamp:[0,audio.length/16000],text:r.text}]).map(l=>({start:l.start/c.speed,end:l.end/c.speed,text:l.text}))
+      .filter(l=>l.start < c.dur);
+    if (!lines.length) throw new Error("речь не найдена");
+    snapshot(); const made=placeCaptions(lines,{offset:c.start}); changed();
+    say(`Готово: ${made.length} субтитров (${made[0].id}–${made[made.length-1].id}). Проверьте текст: распознавание иногда ошибается.`);
+    return made;
+  } finally { S_job=null; updateState(); }
+}
+
 /* ============ command language ============ */
 const KEYMAP = {fadein:"fadeIn",fadeout:"fadeOut",strokecolor:"strokeColor",color2:"color2",transdur:"transDur"};
 const NUMKEYS = new Set(["start","dur","in","speed","x","y","w","h","scale","rotation","opacity","fadeIn","fadeOut","volume","brightness","contrast","saturate","hue","blur","grayscale","size","weight","stroke","shadow","angle","each","at","to","end","zoom","ramp","amount","radius","threshold","min","pad","transDur"]);
 const TIMEKEYS = new Set(["start","dur","in","at","to","end","each","fadeIn","fadeOut","ramp","min","pad","transDur"]);
-const ALLKEYS = new Set([...NUMKEYS,"track","text","font","color","bg","align","anim","color2","fit","motion","strokeColor","name","mode","transition"]);
+const ALLKEYS = new Set([...NUMKEYS,"track","text","font","color","bg","align","anim","color2","fit","motion","strokeColor","name","mode","transition","lang","model"]);
 function tokenize(line){ const out=[]; const re=/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|«([^»]*)»|(\S+)/g; let m;
   while((m=re.exec(line))){ if(m[4]!==undefined) out.push({v:m[4],q:false}); else out.push({v:(m[1]??m[2]??m[3]).replace(/\\n/g,"\n").replace(/\\"/g,'"'),q:true}); } return out; }
 function parseArgs(toks){
@@ -1215,7 +1328,8 @@ function parseArgs(toks){
     if (key && ALLKEYS.has(key) && i+1<toks.length){ kv[key]=toks[++i].v; continue; }
     pos.push(tk.v);
   }
-  for (const k in kv){ if (TIMEKEYS.has(k)) kv[k]=parseTime(kv[k]); else if (NUMKEYS.has(k)) kv[k]=parseFloat(String(kv[k]).replace(",",".")); if (typeof kv[k]==="number" && isNaN(kv[k])) throw new Error("Неверное значение для "+k); }
+  if (kv.dur!=null && /^(end|конец)$/i.test(String(kv.dur).trim())){ kv.untilEnd=true; delete kv.dur; }
+  for (const k in kv){ if (k==="untilEnd") continue; if (TIMEKEYS.has(k)) kv[k]=parseTime(kv[k]); else if (NUMKEYS.has(k)) kv[k]=parseFloat(String(kv[k]).replace(",",".")); if (typeof kv[k]==="number" && isNaN(kv[k])) throw new Error("Неверное значение для "+k); }
   return {pos,kv};
 }
 function ref(tok){
@@ -1226,10 +1340,11 @@ function ref(tok){
 }
 function applyProps(c,kv){
   for (const k in kv){
+    if (k==="untilEnd"){ c.untilEnd=!!kv.untilEnd; continue; }
     if (k==="at"){ c.start=Math.max(0,kv.at); continue; }
     if (k==="end"){ c.dur=Math.max(0.05,kv.end-c.start); continue; }
     if (k==="track"){ const tk=track(kv.track); if(!tk) throw new Error("Нет дорожки "+kv.track); if((tk.kind==="audio")!==(c.type==="audio")) throw new Error("Клип "+c.id+" нельзя положить на "+tk.id); c.track=tk.id; continue; }
-    if (k==="dur"){ c.dur=Math.max(0.05,kv.dur); const m=mediaFor(c); if ((c.type==="video"||c.type==="audio") && m && m.duration) c.dur=Math.min(c.dur,(m.duration-c.in)/c.speed); continue; }
+    if (k==="dur"){ delete c.untilEnd; c.dur=Math.max(0.05,kv.dur); const m=mediaFor(c); if ((c.type==="video"||c.type==="audio") && m && m.duration) c.dur=Math.min(c.dur,(m.duration-c.in)/c.speed); continue; }
     if (k==="speed"){ if (c.type!=="video"&&c.type!=="audio") throw new Error("Скорость меняется только у видео и аудио"); const old=c.speed; c.speed=clamp(kv.speed,SPEED_MIN,SPEED_MAX); c.dur=c.dur*old/c.speed; continue; }
     if (k==="start"){ c.start=Math.max(0,kv.start); continue; }
     if (k==="font"){ const f=FONTS.find(F=>F.toLowerCase()===String(kv.font).toLowerCase()); if(!f) throw new Error("Нет шрифта «"+kv.font+"». Есть: "+FONTS.join(", ")); c.font=f; continue; }
@@ -1244,7 +1359,8 @@ const CMDS = {
   list(){ return stateText(); }, state(){ return stateText(); },
   add(a,toks){
     const what=(a.pos[0]||"").toLowerCase(); const kv=a.kv;
-    const common = o => { if (kv.at!=null) o.start=kv.at; if (kv.dur>0) o.dur=kv.dur; if (kv.track) o.track=kv.track; return o; };
+    const common = o => { if (kv.at!=null) o.start=kv.at; if (kv.dur>0) o.dur=kv.dur; if (kv.track) o.track=kv.track;
+      if (kv.untilEnd){ o.untilEnd=true; o.dur=Math.max(0.1,contentEnd()-(o.start??S.t)); } return o; };
     let c;
     if (what==="text"||what==="текст"){ c=addClip("text",common({text:a.pos[1]??"Текст",start:S.t})); }
     else if (what==="color"||what==="цвет"){ c=addClip("color",common({color:a.pos[1]||kv.color||"#1d2430",start:S.t})); }
@@ -1260,8 +1376,26 @@ const CMDS = {
   captions(a){ const txt=a.pos[0]; if(!txt) throw new Error('captions "строка 1|строка 2"'); const {at,each,...props}=a.kv;
     const made=addCaptions(txt.split(/\||\n/),{at:at??S.t,each:each||2.5,...props}); return "Субтитров: "+made.length+" ("+made.map(c=>c.id).join(", ")+")"; },
   subtitles(a){ return CMDS.captions(a); },
+  autocaptions(a){
+    const c=ref(a.pos[0]); const lang=(a.kv.lang||a.pos[1]||"ru").toLowerCase(), model=(a.kv.model||"base").toLowerCase();
+    if (!["base","small","tiny"].includes(model)) throw new Error("model: base или small");
+    const log=$("#cmd-log");
+    autoCaptions(c,{lang,model,onStatus:t=>{ $("#asr-status").textContent=t; }})
+      .then(made=>logResults(log,[{ok:true,cmd:"autocaptions "+c.id,msg:"Готово: "+made.length+" субтитров"}]))
+      .catch(e=>{ $("#asr-status").textContent="Не получилось: "+e.message; logResults(log,[{ok:false,cmd:"autocaptions "+c.id,msg:e.message}]); });
+    return "Распознавание речи запущено для "+c.id+" ("+lang+"). Результат появится в журнале и в «Состоянии проекта»";
+  },
+  srt(a){ const txt=a.pos[0]; if(!txt) throw new Error('srt "текст файла .srt" [at T]'); const items=parseSubs(txt); if(!items.length) throw new Error("В тексте нет субтитров формата .srt/.vtt");
+    const made=placeCaptions(items,{offset:a.kv.at??0}); return "Субтитров: "+made.length; },
   ripple(a){ const ids=a.pos.length? a.pos.map(x=>ref(x).id) : selIds(); if(!ids.length) throw new Error("Укажите клип"); const d=rippleDelete(ids); return "Удалено и сдвинуто на "+r2(d)+" с"; },
-  detach(a){ const c=detachAudio(ref(a.pos[0])); return "Звук отделён: "+c.id+" на "+c.track; },
+  detach(a){
+    const all=(a.pos[0]||"").toLowerCase()==="all"; const toks=all? a.pos.slice(1) : a.pos;
+    const list= all&&!toks.length ? S.p.clips.filter(c=>c.type==="video" && (c.volume??1)>0 && !partner(c))
+      : toks.length? toks.map(ref) : selIds().map(clip);
+    if (!list.length) throw new Error(all? "У всех видео звук уже отделён (или его нет)" : "Укажите клип: detach c1, detach c1 c3 или detach all");
+    const {made,skipped}=detachMany(list);
+    if (!made.length) throw new Error("Нечего отделять"+(skipped.length?": "+skipped.join("; "):""));
+    return "Звук отделён у "+made.length+" клип(ов): "+made.map(x=>x.video+"→"+x.audio).join(", ")+(skipped.length?" · пропущено: "+skipped.join("; "):""); },
   silence(a){ const c=ref(a.pos[0]); const r=silenceCut(c,{threshold:a.kv.threshold??-40,min:a.kv.min??0.5,pad:a.kv.pad??0.1}); return r.removed>0? `Вырезано тишины: ${r2(r.removed)} с, кусков: ${r.pieces}` : "Тишины длиннее порога не найдено"; },
   transition(a){ const c=ref(a.pos[0]); const tr=(a.pos[1]||a.kv.transition||"fade").toLowerCase(); if(!TRANS[tr]) throw new Error("Переходы: "+Object.keys(TRANS).join(", ")); c.transition=tr; if (a.kv.dur>0) c.transDur=a.kv.dur; if (a.kv.transDur>0) c.transDur=a.kv.transDur; return `${c.id}: переход ${tr} ${r2(c.transDur)} с`; },
   new(){ S.p=newProject(); S.sel=null; seek(0); renderBin(); return "Новый пустой проект"; },
@@ -1272,13 +1406,18 @@ const CMDS = {
   duplicate(a){ const n=duplicateClip(ref(a.pos[0]).id); return "Копия "+n.id; },
   select(a){ const cs=(a.pos.length?a.pos:[null]).map(ref); S.selSet=new Set(cs.map(c=>c.id)); S.sel=cs[cs.length-1].id; return "Выделено: "+cs.map(c=>c.id).join(", "); },
   deselect(){ S.sel=null; return "Выделение снято"; },
-  move(a){ const c=ref(a.pos[0]); const to=a.kv.to??a.kv.at??parseTime(a.pos[1]); const p=partner(c); if(!isNaN(to)){ if (p) p.start=Math.max(0,p.start+(to-c.start)); c.start=Math.max(0,to); } if(a.kv.track) applyProps(c,{track:a.kv.track}); return `${c.id} → ${fmt(c.start)} на ${c.track}`; },
-  trim(a){ const c=ref(a.pos[0]); const hasSrc=c.type==="video"||c.type==="audio";
+  move(a){ const c=ref(a.pos[0]); const to=a.kv.to??a.kv.at??parseTime(a.pos[1]); const p=partner(c); if(!isNaN(to)){ if (p) p.start=Math.max(0,p.start+(to-c.start)); c.start=Math.max(0,to); } if(a.kv.track) applyProps(c,{track:a.kv.track});
+    return `${c.id} → ${fmt(c.start)} на ${c.track}`+(p?` (звук/видео ${p.id} → ${fmt(p.start)})`:""); },
+  trim(a){ const c=ref(a.pos[0]); const hasSrc=c.type==="video"||c.type==="audio"; const before={start:c.start,dur:c.dur,in:c.in,speed:c.speed}; delete c.untilEnd;
     if (a.kv.start!=null){ const ns=clamp(a.kv.start, hasSrc? c.start-c.in/c.speed : 0, end(c)-0.05); if(hasSrc) c.in+= (ns-c.start)*c.speed; c.dur=end(c)-ns; c.start=ns; }
     if (a.kv.end!=null){ let ne=Math.max(c.start+0.05,a.kv.end); const m=mediaFor(c); if(hasSrc&&m&&m.duration) ne=Math.min(ne,c.start+(m.duration-c.in)/c.speed); c.dur=ne-c.start; }
-    return `${c.id}: ${fmt(c.start)}–${fmt(end(c))}`; },
+    followPartner(c,before);
+    return `${c.id}: ${fmt(c.start)}–${fmt(end(c))}`+(partner(c)?" (вместе с "+partner(c).id+")":""); },
   set(a){ const c=ref(a.pos[0]); if (a.pos[1]!=null && a.pos[2]!=null){ const k=KEYMAP[a.pos[1].toLowerCase()]||a.pos[1]; Object.assign(a.kv,parseArgs([{v:k},{v:a.pos[2]}]).kv); }
-    if (!Object.keys(a.kv).length) throw new Error("set: нет параметров"); applyProps(c,a.kv); return `${c.id}: ${Object.keys(a.kv).join(", ")} изменено`; },
+    if (!Object.keys(a.kv).length) throw new Error("set: нет параметров");
+    const before={start:c.start,dur:c.dur,in:c.in,speed:c.speed}; applyProps(c,a.kv);
+    const timing=["start","at","dur","in","speed","end"].some(k=>k in a.kv); if (timing) followPartner(c,before);
+    return `${c.id}: ${Object.keys(a.kv).join(", ")} изменено`+(timing&&partner(c)?" (вместе с "+partner(c).id+")":""); },
   seek(a){ const t=a.kv.at??parseTime(a.pos[0]); if(isNaN(t)) throw new Error("seek: укажите время"); seek(t); return "Курсор "+fmt(S.t); },
   play(){ play(); return "Воспроизведение"; }, pause(){ pause(); return "Пауза"; }, stop(){ pause(); seek(0); return "Стоп"; },
   ratio(a){ const r=a.pos[0]; if(!RATIOS[r]) throw new Error("ratio: 16:9, 9:16, 1:1 или 4:5"); S.p.ratio=r; setCanvasSize(1); return "Формат "+r; },
@@ -1290,7 +1429,7 @@ const CMDS = {
   clear(){ S.p.clips=[]; S.sel=null; seek(0); return "Таймлайн очищен"; },
   export(){ openExport(); return "Открыто окно экспорта"; },
 };
-const MUTATING=new Set(["add","captions","subtitles","split","delete","remove","duplicate","move","trim","set","ratio","bg","name","track","clear","ripple","detach","silence","transition","new","unlink"]);
+const MUTATING=new Set(["add","captions","subtitles","split","delete","remove","duplicate","move","trim","set","ratio","bg","name","track","clear","ripple","detach","silence","transition","new","unlink","srt"]);
 function runScript(script){
   const lines=String(script).split("\n"); const results=[]; let mutated=false, snapped=false;
   for (let raw of lines){ const line=raw.trim(); if(!line||line.startsWith("#")||line.startsWith("//")) continue;
@@ -1303,6 +1442,7 @@ function runScript(script){
       const msg=fn(parseArgs(toks),toks); results.push({ok:true,cmd:line,msg}); if (MUTATING.has(cmd)) mutated=true;
     }catch(e){ results.push({ok:false,cmd:line,msg:e.message}); }
   }
+  syncUntilEnd();
   if (mutated||results.length) changed();
   return results;
 }
@@ -1326,6 +1466,7 @@ function stateText(){
   L.push(`Проект «${s.name}» · ${s.ratio} (${s.canvas.join("×")}) · длительность ${fmt(s.duration)} · курсор ${fmt(s.playhead)}${s.selected?" · выделен "+s.selected:""}`);
   L.push("Дорожки (сверху вниз): "+s.tracks.map(t=>`${t.id} [${t.kind==="audio"?"аудио":"визуал"}]`).join(", "));
   L.push("Медиа: "+(s.media.length? s.media.map(m=>`${m.id} ${m.kind} «${m.name}» ${m.duration}s`).join("; ") : "нет (импортируйте во вкладке «Медиа»)"));
+  if (S_job) L.push("Идёт распознавание речи ("+S_job.clip+"): "+S_job.status);
   if (s.missingMedia.length) L.push("Нужно импортировать заново: "+s.missingMedia.map(m=>`${m.id} «${m.name}»`).join(", "));
   L.push("Клипы:");
   if (!s.clips.length) L.push("  — пусто —");
@@ -1380,6 +1521,7 @@ function renderInspector(){
   if (c.type==="color") h+=`<div class="h">Цвет</div>`+field(c,"color","Цвет","color");
   if (c.type==="gradient") h+=`<div class="h">Градиент</div>`+field(c,"color","Цвет 1","color")+field(c,"color2","Цвет 2","color")+field(c,"angle","Угол","range",0,360,1);
   h+=`<div class="sec"><div class="h">Время</div>`+field(c,"start","Начало, с","time")+field(c,"dur","Длительность, с","time");
+  if (!hasSrc) h+=`<div class="field wide"><label for="prop-untilEnd">До конца</label><label class="note row" style="gap:6px"><input type="checkbox" id="prop-untilEnd" ${c.untilEnd?"checked":""}> тянуть до конца проекта</label></div>`;
   if (hasSrc) h+=field(c,"in","Старт в файле, с","time")+field(c,"speed","Скорость","range",SPEED_MIN,SPEED_MAX,0.05);
   if (c.type!=="camera") h+=field(c,"fadeIn","Проявление, с","range",0,3,0.05)+field(c,"fadeOut","Затухание, с","range",0,3,0.05);
   h+=`</div>`;
@@ -1392,6 +1534,7 @@ function renderInspector(){
     else if (c.type==="video") h+=`<div class="row" style="margin:6px 0"><button class="btn sm" data-act="detach" ${m&&m.noAudio||(c.volume??1)<=0?"disabled":""}>Отделить звук</button></div>`;
     h+=`<div class="field"><label for="sil-thr">Порог тишины</label><input type="range" id="sil-thr-r" min="-70" max="-15" step="1" value="${S.silThr}"><input class="num" id="sil-thr" type="number" min="-70" max="-15" step="1" value="${S.silThr}"></div>
       <div class="field"><label for="sil-min">Пауза от, с</label><input type="range" id="sil-min-r" min="0.15" max="3" step="0.05" value="${S.silMin}"><input class="num" id="sil-min" type="number" min="0.15" max="3" step="0.05" value="${S.silMin}"></div>
+      <div class="row" style="margin-bottom:6px"><button class="btn sm" data-act="asr" ${m&&m.file&&!m.noAudio?"":"disabled"}>Субтитры из речи</button></div>
       <div class="row"><button class="btn sm primary" data-act="silence" ${m&&m.rms?"":"disabled"}>Вырезать тишину</button><span class="note">${m&&m.rms?"Паузы удалятся, всё после подъедет":m&&m.noAudio?"В файле нет звука":"Нужен импортированный файл"}</span></div></div>`; }
   if (vis){
     h+=`<div class="sec"><div class="h">Положение</div>`+field(c,"x","X","range",-0.5,1.5,0.005)+field(c,"y","Y","range",-0.5,1.5,0.005)
@@ -1411,13 +1554,14 @@ insp.addEventListener("input",e=>{
   if (/^sil-(thr|min)/.test(el.id)){ const k=el.id.startsWith("sil-thr")?"silThr":"silMin"; const v=parseFloat(el.value); if(isNaN(v)) return; S[k]=v;
     const base=el.id.replace(/-r$/,""); const pair=el.id.endsWith("-r")?$("#"+base):$("#"+base+"-r"); if(pair) pair.value=v; return; }
   const c=S.sel&&clip(S.sel); if(!c) return;
+  if (el.id==="prop-untilEnd"){ snapshot(); c.untilEnd=el.checked; if(!el.checked) c.dur=Math.max(0.1,c.dur); changed(); return; }
   if (el.id==="prop-bg-on"){ snapshot(); c.bg=el.checked?(toHex6(c.bg==="none"?"#000000":c.bg)+"99"):"none"; changed({keepInspector:true}); return; }
   const k=el.dataset.k; if(!k) return;
   let v=el.value;
   if (el.type==="range"||el.type==="number") { v=parseFloat(v); if(isNaN(v)) return; }
   if (k==="bg"){ v=v+"99"; const cb=$("#prop-bg-on"); if(cb) cb.checked=true; }
   snapshot("p:"+c.id+":"+k);
-  if (["start","dur","in","speed"].includes(k)) applyProps(c,{[k]:v}); else c[k]=v;
+  if (["start","dur","in","speed"].includes(k)){ const before={start:c.start,dur:c.dur,in:c.in,speed:c.speed}; applyProps(c,{[k]:v}); followPartner(c,before); if (k==="dur"||k==="start") syncUntilEnd(); } else c[k]=v;
   if (k==="mode"){ changed(); return; }
   // sync paired control
   const pair = el.type==="range"? $("#prop-"+k) : $("#prop-"+k+"-r"); if (pair && pair!==el) pair.value = typeof v==="number"? r2(v): v;
@@ -1431,6 +1575,7 @@ insp.addEventListener("click",e=>{
     [c.brightness,c.contrast,c.saturate,c.hue,c.grayscale]=L; changed(); return; }
   const act=b.dataset.act;
   if (act==="split") doSplit(); if (act==="dup") doDup(); if (act==="del") doDel(); if (act==="ripple") doRipple();
+  if (act==="asr"){ showTab("text"); $("#btn-asr").click(); }
   if (act==="detach") doDetach(); if (act==="unlink"){ snapshot(); runScript("unlink "+c.id); } if (act==="silence") doSilence();
 });
 
@@ -1518,6 +1663,19 @@ $("#color-swatches").addEventListener("click",e=>{ const b=e.target.closest("[da
 $("#grad-swatches").addEventListener("click",e=>{ const b=e.target.closest("[data-g]"); if(!b) return; const [a,c]=b.dataset.g.split(","); snapshot(); addClip("gradient",{color:a,color2:c,start:S.t}); changed(); });
 $("#btn-add-vtrack").onclick=()=>{ snapshot(); const t=addTrack("visual"); changed(); toast("Добавлена дорожка "+t.id); };
 $("#btn-add-atrack").onclick=()=>{ snapshot(); const t=addTrack("audio"); changed(); toast("Добавлена дорожка "+t.id); };
+$("#btn-asr").onclick=async()=>{
+  const c=S.sel&&clip(S.sel); const st=$("#asr-status");
+  if (!c||(c.type!=="video"&&c.type!=="audio")){ st.textContent="Сначала выделите на таймлайне видео- или аудиоклип с голосом."; return; }
+  $("#btn-asr").disabled=true; $("#btn-asr-stop").hidden=false;
+  try{ await autoCaptions(c,{lang:$("#asr-lang").value,model:$("#asr-model").value,onStatus:t=>st.textContent=t}); }
+  catch(e){ st.textContent="Не получилось: "+e.message; }
+  finally{ $("#btn-asr").disabled=false; $("#btn-asr-stop").hidden=true; }
+};
+$("#btn-asr-stop").onclick=()=>{ if (S_job){ S_job.aborted=true; $("#asr-status").textContent="Останавливаю… (текущий кусок дорасчитается и будет отброшен)"; } };
+$("#btn-srt").onclick=()=>$("#srt-input").click();
+$("#srt-input").onchange=async e=>{ const f=e.target.files[0]; e.target.value=""; if(!f) return; await importSubsFile(f); };
+async function importSubsFile(f){ const items=parseSubs(await f.text()); if(!items.length){ toast("В файле нет субтитров .srt/.vtt"); return; }
+  snapshot(); const made=placeCaptions(items,{offset:0}); changed(); toast("Субтитров: "+made.length+" из «"+f.name+"»"); }
 $("#btn-subs").onclick=()=>{ const each=parseFloat($("#subs-each").value)||2.5; snapshot(); const m=addCaptions($("#subs-input").value.split("\n"),{at:S.t,each}); changed(); toast("Субтитров: "+m.length); };
 
 /* ============ toolbar actions ============ */
@@ -1525,7 +1683,11 @@ function doSplit(){ snapshot(); const n=splitAt(S.t); if(!n){ S.undo.pop(); toas
 function doDup(){ const ids=selIds(); if(!ids.length) return; snapshot(); const made=ids.map(id=>duplicateClip(id)).filter(Boolean); S.selSet=new Set(made.map(c=>c.id)); changed(); }
 function doDel(){ const ids=selIds(); if(!ids.length) return; snapshot(); deleteLinked(ids); S.sel=null; changed(); }
 function doRipple(){ const ids=selIds(); if(!ids.length) return; snapshot(); const d=rippleDelete(ids); S.sel=null; changed(); toast("Удалено, всё после сдвинуто на "+r2(d)+" с"); }
-function doDetach(){ const c=S.sel&&clip(S.sel); snapshot(); try{ const a=detachAudio(c); changed(); toast("Звук на дорожке "+a.track); }catch(e){ S.undo.pop(); toast(e.message); } }
+function doDetach(){
+  const list=selIds().map(clip).filter(c=>c&&c.type==="video"); snapshot();
+  const {made,skipped}=detachMany(list);
+  if (!made.length){ S.undo.pop(); toast(skipped[0]||"Выберите видеоклип"); return; }
+  changed(); toast(made.length>1? "Звук отделён у "+made.length+" клипов" : "Звук отделён на "+clip(made[0].audio).track); }
 function doSilence(){ const c=S.sel&&clip(S.sel); snapshot(); try{ const r=silenceCut(c,{threshold:S.silThr,min:S.silMin,pad:0.1}); if(!r.removed){ S.undo.pop(); toast("Пауз длиннее "+S.silMin+" с тише "+S.silThr+" дБ не найдено"); return; } changed(); toast("Вырезано "+r2(r.removed)+" с тишины, кусков: "+r.pieces); }catch(e){ S.undo.pop(); toast(e.message); } }
 function addTextAtPlayhead(){ snapshot(); addClip("text",{start:S.t,text:"Новый текст"}); changed(); setTimeout(()=>{ const t=$("#prop-text"); if(t){ t.focus(); t.select(); } },0); }
 $("#btn-ripple").onclick=doRipple; $("#btn-detach").onclick=doDetach; $("#btn-silence").onclick=doSilence;
@@ -1653,14 +1815,19 @@ function exportNote(){
   $("#ex-mode-note").textContent = mode==="frames"
     ? "Каждый кадр считается отдельно, поэтому вкладку можно свернуть. Скорость зависит от видео: обычно быстрее реального времени, для тяжёлых 4K-файлов — медленнее."
     : "Ролик проигрывается и записывается: экспорт займёт столько же, сколько длится видео. Если уйти со вкладки, запись встанет на паузу и продолжится, когда вернётесь.";
+  if (mode==="frames" && S.exportWarn) $("#ex-mode-note").textContent+=" ⚠ "+S.exportWarn;
+  if (S.framesWhyNot) $("#ex-mode-note").textContent=S.framesWhyNot+" "+$("#ex-mode-note").textContent;
   $("#ex-format").textContent = (mode==="frames"? "MP4" : (pickMime()||"").startsWith("video/mp4")?"MP4":"WebM")+" · длительность "+fmt(duration());
 }
 function openExport(){
   if (!S.p.clips.length){ toast("Таймлайн пуст — нечего экспортировать"); return; }
   pause();
   const fr=canFrames(), rt=!!pickMime();
+  const risk=exportRisk(); S.exportWarn = risk.big? `Файл «${risk.big.name}» слишком большой, чтобы покадровый экспорт прочитал его звук. Выберите «В реальном времени».`
+    : risk.bytes>1.5e9 ? `Для звука покадровому экспорту нужно около ${(risk.bytes/1e9).toFixed(1)} ГБ памяти. Если браузер не справится, выберите «В реальном времени».` : "";
+  S.framesWhyNot = fr? "" : !window.VideoEncoder? "Покадровый экспорт недоступен: браузер не поддерживает WebCodecs (нужен Chrome, Edge или Safari 17+)." : "Покадровый экспорт недоступен: не загрузилась библиотека mp4-muxer (нужен интернет).";
   $("#ex-mode").querySelector('[value="frames"]').disabled=!fr; $("#ex-mode").querySelector('[value="realtime"]').disabled=!rt;
-  $("#ex-mode").value = fr? "frames" : "realtime";
+  $("#ex-mode").value = fr && !risk.big ? "frames" : "realtime";
   exportNote(); $("#ex-start").disabled=!(fr||rt);
   if (!fr&&!rt) $("#ex-mode-note").textContent="Этот браузер не умеет сохранять видео. Откройте NeCap в Chrome или Edge.";
   $("#ex-setup").hidden=false; $("#ex-progress").hidden=true; $("#ex-done").hidden=true; $("#export-modal").hidden=false;
@@ -1705,24 +1872,50 @@ async function prepareFrame(t){
   }
   await Promise.all(waits);
 }
-async function getAudioBuffer(m){
-  if (m.buffer) return m.buffer; if (m.noAudio||!m.file) return null;
-  try{ decodeCtx = decodeCtx || new OfflineAudioContext(2,1,48000); return await decodeCtx.decodeAudioData(await m.file.arrayBuffer()); }catch(e){ m.noAudio=true; return null; }
+const BIG_FILE=400e6;          // larger files are not read whole into memory (no waveform / silence cut)
+const AUDIO_DECODE_LIMIT=900e6; // above this the frame export cannot decode the file's sound
+async function getAudioBuffer(m,cache){
+  if (cache.has(m.id)) return cache.get(m.id);
+  let b=null;
+  if (m.buffer) b=m.buffer;
+  else if (!m.noAudio && m.file && m.file.size<=AUDIO_DECODE_LIMIT){
+    try{ const ctx=new OfflineAudioContext(2,1,48000); b=await ctx.decodeAudioData(await m.file.arrayBuffer()); }
+    catch(e){ if (e && /memory|allocation|RangeError/i.test(String(e.name)+String(e.message))) throw new Error("не хватило памяти на звук файла «"+m.name+"». Выберите экспорт в реальном времени"); b=null; }
+  } else if (m.file && m.file.size>AUDIO_DECODE_LIMIT) throw new Error("файл «"+m.name+"» слишком большой для покадрового звука. Выберите экспорт в реальном времени");
+  cache.set(m.id,b); return b;
 }
-async function renderMix(dur){
-  const sr=48000, oc=new OfflineAudioContext(2,Math.max(1,Math.ceil(dur*sr)),sr); let any=false;
+function gainAt(c,t){ const vol=c.volume??1; let g=vol; if (c.fadeIn>0) g*=clamp((t-c.start)/c.fadeIn,0,1); if (c.fadeOut>0) g*=clamp((end(c)-t)/c.fadeOut,0,1); return g; }
+// Mixes the sound of [w0,w1) only, so a long project never needs one huge buffer.
+async function renderMixWindow(w0,w1,cache){
+  const sr=48000, oc=new OfflineAudioContext(2,Math.max(1,Math.round((w1-w0)*sr)),sr); let any=false;
   for (const c of S.p.clips){
-    if (c.type!=="video"&&c.type!=="audio") continue; const vol=c.volume??1; if (vol<=0) continue;
-    const m=mediaFor(c); if(!m) continue; const b=await getAudioBuffer(m); if(!b) continue;
+    if (c.type!=="video"&&c.type!=="audio") continue; if ((c.volume??1)<=0) continue;
+    const a=Math.max(c.start,w0), z=Math.min(end(c),w1); if (z-a<=0.0005) continue;
+    const m=mediaFor(c); if(!m) continue; const b=await getAudioBuffer(m,cache); if(!b) continue;
     const src=oc.createBufferSource(); src.buffer=b; src.playbackRate.value=c.speed; const g=oc.createGain(); src.connect(g); g.connect(oc.destination);
-    g.gain.setValueAtTime(c.fadeIn>0?0:vol,c.start);
-    if (c.fadeIn>0) g.gain.linearRampToValueAtTime(vol,c.start+Math.min(c.fadeIn,c.dur));
-    if (c.fadeOut>0){ g.gain.setValueAtTime(vol,Math.max(c.start,end(c)-c.fadeOut)); g.gain.linearRampToValueAtTime(0,end(c)); }
-    src.start(c.start,c.in,c.dur*c.speed); any=true;
+    const pts=[a,z,c.start+(c.fadeIn||0),end(c)-(c.fadeOut||0)].filter(x=>x>=a&&x<=z).sort((x,y)=>x-y);
+    g.gain.setValueAtTime(gainAt(c,a),a-w0); for (const p of pts.slice(1)) g.gain.linearRampToValueAtTime(gainAt(c,p),p-w0);
+    src.start(a-w0, c.in+(a-c.start)*c.speed, (z-a)*c.speed); any=true;
   }
   return any? await oc.startRendering() : null;
 }
+function projectHasSound(){ return S.p.clips.some(c=>(c.type==="video"||c.type==="audio") && (c.volume??1)>0 && mediaFor(c) && !mediaFor(c).noAudio); }
+function exportRisk(){
+  // rough memory needed by the frame export for sound: decoded 48 kHz stereo float per file + the file itself while decoding
+  const seen=new Set(); let bytes=0, big=null;
+  for (const c of S.p.clips){ const m=mediaFor(c); if(!m||seen.has(m.id)||(c.volume??1)<=0||(c.type!=="video"&&c.type!=="audio")||m.noAudio) continue; seen.add(m.id);
+    bytes+= (m.duration||0)*48000*2*4 + (m.file?m.file.size:0); if (m.file && m.file.size>AUDIO_DECODE_LIMIT) big=m; }
+  return {bytes,big};
+}
 async function pickCodec(list,check){ for (const x of list){ try{ const r=await check(x); if (r&&r.supported) return x; }catch(e){} } return null; }
+// Collects the output as a list of Blobs (the browser can keep them on disk), not one giant ArrayBuffer.
+function blobTarget(){
+  const parts=[], patches=[]; let size=0;
+  const target=new Mp4Muxer.StreamTarget({chunked:true,chunkSize:8*1024*1024,onData:(data,pos)=>{
+    if (pos===size){ parts.push(new Blob([data])); size+=data.byteLength; } else patches.push({pos,data:data.slice()}); }});
+  target.toBlob=()=>{ let b=new Blob(parts,{type:"video/mp4"}); for (const {pos,data} of patches){ b=new Blob([b.slice(0,pos),data,b.slice(pos+data.byteLength)],{type:"video/mp4"}); } return b; };
+  return target;
+}
 async function exportFrames(res,fps){
   const [bw,bh]=RATIOS[S.p.ratio]; setCanvasSize(res/Math.min(bw,bh)); const w=W, h=H, dur=duration();
   const bitrate=res>=1080?10e6:6e6;
@@ -1730,44 +1923,58 @@ async function exportFrames(res,fps){
     ([,codec])=>VideoEncoder.isConfigSupported({codec,width:w,height:h,bitrate,framerate:fps}));
   if (!vc) throw new Error("браузер не умеет кодировать видео такого размера");
   S.exporting={fast:true,aborted:false,sel:S.sel}; S.sel=null; pause();
-  progress(0,"Сведение звука…");
-  const mix=await renderMix(dur);
-  const ac= mix && window.AudioEncoder ? await pickCodec([["aac","mp4a.40.2"],["opus","opus"]],([,codec])=>AudioEncoder.isConfigSupported({codec,sampleRate:48000,numberOfChannels:2,bitrate:192000})) : null;
-  const muxer=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:vc[0],width:w,height:h,frameRate:fps},
-    audio: ac? {codec:ac[0],numberOfChannels:2,sampleRate:48000}:undefined, fastStart:"in-memory", firstTimestampBehavior:"offset"});
+  const sound=projectHasSound();
+  const ac= sound && window.AudioEncoder ? await pickCodec([["aac","mp4a.40.2"],["opus","opus"]],([,codec])=>AudioEncoder.isConfigSupported({codec,sampleRate:48000,numberOfChannels:2,bitrate:192000})) : null;
+  const long=dur>300;   // long projects: fragmented MP4 streamed into Blob parts
+  const target= long? blobTarget() : new Mp4Muxer.ArrayBufferTarget();
+  const muxer=new Mp4Muxer.Muxer({target,video:{codec:vc[0],width:w,height:h,frameRate:fps},
+    audio: ac? {codec:ac[0],numberOfChannels:2,sampleRate:48000}:undefined, fastStart: long?"fragmented":"in-memory", firstTimestampBehavior:"offset"});
   let encErr=null;
   const venc=new VideoEncoder({output:(ch,meta)=>muxer.addVideoChunk(ch,meta),error:e=>{ encErr=e; }});
   venc.configure({codec:vc[1],width:w,height:h,bitrate,framerate:fps});
-  const N=Math.max(1,Math.ceil(dur*fps)), k=Math.min(W,H)/720, t0=performance.now();
+  let aenc=null; if (ac){ aenc=new AudioEncoder({output:(ch,meta)=>muxer.addAudioChunk(ch,meta),error:e=>{ encErr=e; }}); aenc.configure({codec:ac[1],sampleRate:48000,numberOfChannels:2,bitrate:192000}); }
+  const cache=new Map(), WIN=10, sr=48000;
+  let aDone=0, aSamples=0;
+  async function audioUpTo(tEnd){
+    while (aenc && aDone<tEnd-1e-6){
+      const w0=aDone, w1=Math.min(dur,w0+WIN); const n=Math.round(w1*sr)-Math.round(w0*sr);
+      const mix=await renderMixWindow(w0,w1,cache);
+      const L=mix?mix.getChannelData(0):null, Rr=mix?mix.getChannelData(1):null, CH=4800;
+      for (let off=0; off<n; off+=CH){ const k=Math.min(CH,n-off), data=new Float32Array(k*2);
+        if (L){ data.set(L.subarray(off,off+k),0); data.set(Rr.subarray(off,off+k),k); }
+        const ad=new AudioData({format:"f32-planar",sampleRate:sr,numberOfFrames:k,numberOfChannels:2,timestamp:Math.round(aSamples*1e6/sr),data}); aenc.encode(ad); ad.close(); aSamples+=k;
+        while (aenc.encodeQueueSize>20) await yieldTask(); }
+      aDone=w1;
+    }
+  }
+  const N=Math.max(1,Math.ceil(dur*fps)), t0=performance.now();
+  progress(0,"Подготовка звука…");
   for (let i=0;i<N;i++){
     if (S.exporting.aborted) throw new Error("aborted");
     if (encErr) throw encErr;
     const t=i/fps; S.t=t;
+    if (aenc && t>=aDone-0.5) await audioUpTo(Math.min(dur,aDone+WIN));
     await prepareFrame(t);
     draw(t);
     const frame=new VideoFrame(cv,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
     venc.encode(frame,{keyFrame:i%(fps*2)===0}); frame.close();
     while (venc.encodeQueueSize>6) await yieldTask();
-    if (i%3===0){ const el=(performance.now()-t0)/1000, left=el/(i+1)*(N-i-1);
-      progress((i+1)/N, `Кадр ${i+1} из ${N} · ${fmt(t)} из ${fmt(dur)} · осталось ≈ ${Math.ceil(left)} с`); await yieldTask(); }
+    if (i%3===0){ const el=(performance.now()-t0)/1000, left=el/(i+1)*(N-i-1), speed=t>0? t/el : 0;
+      progress((i+1)/N, `Кадр ${i+1} из ${N} · ${fmt(t)} из ${fmt(dur)} · ${speed?speed.toFixed(1)+"× от реального времени · ":""}осталось ≈ ${fmtLeft(left)}`); await yieldTask(); }
   }
   progress(1,"Сборка файла…");
+  await audioUpTo(dur);
   await venc.flush(); venc.close();
-  if (mix && ac){
-    const aenc=new AudioEncoder({output:(ch,meta)=>muxer.addAudioChunk(ch,meta),error:e=>{ encErr=e; }});
-    aenc.configure({codec:ac[1],sampleRate:48000,numberOfChannels:2,bitrate:192000});
-    const L=mix.getChannelData(0), Rr=mix.getChannelData(1), CH=4800;
-    for (let off=0; off<mix.length; off+=CH){ const n=Math.min(CH,mix.length-off), data=new Float32Array(n*2); data.set(L.subarray(off,off+n),0); data.set(Rr.subarray(off,off+n),n);
-      const ad=new AudioData({format:"f32-planar",sampleRate:48000,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(off*1e6/48000),data}); aenc.encode(ad); ad.close();
-      if (aenc.encodeQueueSize>20) await yieldTask(); }
-    await aenc.flush(); aenc.close();
-  }
+  if (aenc){ await aenc.flush(); aenc.close(); }
+  cache.clear();
   if (encErr) throw encErr;
   muxer.finalize();
-  const blob=new Blob([muxer.target.buffer],{type:"video/mp4"});
+  const blob= long? target.toBlob() : new Blob([target.buffer],{type:"video/mp4"});
   const ex=S.exporting; S.exporting=null; setCanvasSize(1); S.sel=ex.sel; S.t=0; updatePlayhead();
-  showResult(blob,"mp4",`${w}×${h} · ${fps} к/с${mix&&!ac?" · без звука (браузер не кодирует звук)":""} · ${Math.round((performance.now()-t0)/1000)} с`);
+  const secs=(performance.now()-t0)/1000;
+  showResult(blob,"mp4",`${w}×${h} · ${fps} к/с${sound&&!ac?" · без звука (браузер не кодирует звук)":""} · за ${fmtLeft(secs)} (${(dur/secs).toFixed(1)}× от реального времени)`);
 }
+function fmtLeft(s){ s=Math.max(0,Math.round(s)); return s<60? s+" с" : Math.floor(s/60)+" мин "+(s%60)+" с"; }
 async function exportRealtime(res,fps){
   const mime=pickMime(); if(!mime) return;
   $("#ex-warn").hidden=false;
@@ -1798,7 +2005,7 @@ function finishExport(){ const ex=S.exporting; if(!ex||!ex.rec) return; setTimeo
 $("#ex-abort").onclick=()=>{ const ex=S.exporting; if(!ex) return; ex.aborted=true; if (ex.rec){ pause(); ex.rec.stop(); } };
 
 /* ============ public API for agents ============ */
-window.necap={ version:"2.0", run:(script)=>runScript(script), state:()=>summary(), stateText, help:()=>REF,
+window.necap={ version:"2.1", autocaptions:(id,o)=>autoCaptions(ref(id),o||{}), run:(script)=>runScript(script), state:()=>summary(), stateText, help:()=>REF,
   play, pause, seek:(t)=>{seek(parseTime(t)); return S.t;}, export:openExport, importFiles };
 
 /* ============ boot ============ */
