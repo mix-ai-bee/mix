@@ -18,6 +18,11 @@ self.addEventListener('fetch', e => {
   const url = new URL(r.url);
   if (url.origin !== location.origin) return;               // нейросети, шрифты, CDN — напрямую
   if (url.pathname.includes('/downloads/')) return;          // большие файлы для скачивания не кэшируем
+  if (/\/mix(lm|know)\.bin$/.test(url.pathname)) {          // своя модель Mix: свежая из сети, без сети — сохранённая копия
+    e.respondWith(fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(url.pathname, copy)); } return res; })
+      .catch(() => caches.match(url.pathname)));
+    return;
+  }
   const page = r.mode === 'navigate' || /\.html?$/.test(url.pathname);
   if (page) {
     e.respondWith(fetch(r).then(res => {
