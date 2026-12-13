@@ -1528,7 +1528,7 @@ function renderInspector(){
   if (vis) h+=`<div class="sec"><div class="h">Переход в начале</div>`+field(c,"transition","Переход","select",TRANS)+field(c,"transDur","Длительность, с","range",0.1,2,0.05)
       +`<p class="note">Срабатывает, если перед клипом на той же дорожке стоит другой клип встык.</p></div>`;
   if (hasSrc){ const m=mediaFor(c);
-    h+=`<div class="sec"><div class="h">Звук</div>`+field(c,"volume","Громкость","range",0,2,0.01);
+    h+=`<div class="sec"><div class="h">Звук</div>`+field(c,"volume","Громкость","range",0,4,0.01);
     const pc=partner(c);
     if (pc) h+=`<div class="row" style="margin:6px 0"><span class="note">Связан с ${pc.id}: режутся, двигаются и удаляются вместе.</span><button class="btn sm" data-act="unlink">Отвязать</button></div>`;
     else if (c.type==="video") h+=`<div class="row" style="margin:6px 0"><button class="btn sm" data-act="detach" ${m&&m.noAudio||(c.volume??1)<=0?"disabled":""}>Отделить звук</button></div>`;
@@ -1888,11 +1888,13 @@ function gainAt(c,t){ const vol=c.volume??1; let g=vol; if (c.fadeIn>0) g*=clamp
 // Mixes the sound of [w0,w1) only, so a long project never needs one huge buffer.
 async function renderMixWindow(w0,w1,cache){
   const sr=48000, oc=new OfflineAudioContext(2,Math.max(1,Math.round((w1-w0)*sr)),sr); let any=false;
+  // ограничитель: если звук сделали громче 100%, пики не хрипят, а мягко прижимаются
+  const lim=oc.createDynamicsCompressor(); lim.threshold.value=-3; lim.knee.value=0; lim.ratio.value=20; lim.attack.value=0.002; lim.release.value=0.15; lim.connect(oc.destination);
   for (const c of S.p.clips){
     if (c.type!=="video"&&c.type!=="audio") continue; if ((c.volume??1)<=0) continue;
     const a=Math.max(c.start,w0), z=Math.min(end(c),w1); if (z-a<=0.0005) continue;
     const m=mediaFor(c); if(!m) continue; const b=await getAudioBuffer(m,cache); if(!b) continue;
-    const src=oc.createBufferSource(); src.buffer=b; src.playbackRate.value=c.speed; const g=oc.createGain(); src.connect(g); g.connect(oc.destination);
+    const src=oc.createBufferSource(); src.buffer=b; src.playbackRate.value=c.speed; const g=oc.createGain(); src.connect(g); g.connect(lim);
     const pts=[a,z,c.start+(c.fadeIn||0),end(c)-(c.fadeOut||0)].filter(x=>x>=a&&x<=z).sort((x,y)=>x-y);
     g.gain.setValueAtTime(gainAt(c,a),a-w0); for (const p of pts.slice(1)) g.gain.linearRampToValueAtTime(gainAt(c,p),p-w0);
     src.start(a-w0, c.in+(a-c.start)*c.speed, (z-a)*c.speed); any=true;
