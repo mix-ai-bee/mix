@@ -68,6 +68,16 @@ select.sel{height:32px;border-radius:8px;border:1px solid var(--line2);backgroun
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .bin{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .mitem{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel2);cursor:grab}
+#recgo{position:fixed;inset:0;z-index:9000;background:rgba(5,7,10,.78);display:grid;place-items:center}
+#recgo button{font-size:28px;font-weight:900;padding:28px 44px;border-radius:22px;border:0;background:#ff4d4d;color:#fff;cursor:pointer;box-shadow:0 10px 40px #ff4d4d66}
+#recgo p{color:#cfd8e3;text-align:center;margin:14px 0 0;font-size:15px}
+#recgo .x{position:absolute;top:16px;right:20px;background:none;box-shadow:none;font-size:22px;padding:6px 10px;color:#cfd8e3}
+.recbox{margin:10px 0;padding:10px;border:1px solid var(--line,#2a2f3a);border-radius:10px}
+.recopts{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:8px;font-size:12px;color:var(--dim)}
+.recopts select,.recopts input[type=number]{max-width:190px}
+.recopts input[type=number]{width:70px}
+.recon{margin-top:8px;display:flex;align-items:center;gap:8px}
+.recdot{width:10px;height:10px;border-radius:50%;background:#ff4d4d;animation:recb 1s infinite}@keyframes recb{50%{opacity:.2}}
 .mitem .th{aspect-ratio:16/10;background:#0a0c10 center/cover no-repeat;display:grid;place-items:center;color:var(--dim)}
 .mitem .th svg{width:26px;height:26px}
 .mitem .nm{padding:5px 7px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -208,6 +218,25 @@ details summary{cursor:pointer;font-weight:700;color:var(--muted);font-size:12px
           <div>Перетащите видео, фото или аудио сюда</div>
           <button class="btn sm primary" id="btn-import">Импортировать файлы</button>
           <input type="file" id="file-input" multiple accept="video/*,audio/*,image/*,.srt,.vtt" hidden>
+        </div>
+        <div class="recbox" id="recbox">
+          <button class="btn sm primary" id="btn-rec">🔴 Записать экран</button>
+          <div class="recopts" id="recopts">
+            <label>Размер <select id="rec-size">
+              <option value="auto">Как на экране</option>
+              <option value="16:9">16:9 · 1920×1080 (YouTube)</option>
+              <option value="9:16">9:16 · 1080×1920 (TikTok, Shorts)</option>
+              <option value="1:1">1:1 · 1080×1080</option>
+              <option value="4:5">4:5 · 1080×1350</option>
+              <option value="custom">Свой размер…</option>
+            </select></label>
+            <span id="rec-custom" hidden><input id="rec-w" type="number" value="1280" min="160" max="3840" step="2"> × <input id="rec-h" type="number" value="720" min="160" max="3840" step="2"></span>
+            <label>Вписать <select id="rec-fit"><option value="contain">целиком (с полосами)</option><option value="cover">заполнить (обрезать края)</option></select></label>
+            <label><input type="checkbox" id="rec-sys" checked> звук экрана</label>
+            <label><input type="checkbox" id="rec-mic"> микрофон</label>
+            <label><input type="checkbox" id="rec-tl" checked> сразу на монтажный стол</label>
+          </div>
+          <div class="recon" id="recon" hidden><span class="recdot"></span><b id="rec-time">0:00</b> <span id="rec-info"></span> <button class="btn sm danger" id="btn-rec-stop">⏹ Стоп</button></div>
         </div>
         <div class="bin" id="bin"></div>
         <p class="note" id="bin-empty"></p>
@@ -411,7 +440,15 @@ seek T | play | pause | stop
 ratio 16:9|9:16|1:1|4:5    bg #000    name "Название"
 track add visual|audio    zoom 80 (пикселей в секунду)
 new (пустой проект) | undo | redo | clear (очистить таймлайн) | list (состояние) | export (открыть окно экспорта) | help
-Координаты x/y/w/h: доли кадра 0..1, центр = 0.5. scale 1 = вписать в кадр. Яркость/контраст/насыщенность: 1 = без изменений.`;
+Координаты x/y/w/h: доли кадра 0..1, центр = 0.5. scale 1 = вписать в кадр. Яркость/контраст/насыщенность: 1 = без изменений.
+
+ЗАПИСЬ ЭКРАНА (через ссылку или JavaScript)
+Ссылка: necap.html?record=9:16  — размеры: auto (как на экране) | 16:9 (1920×1080) | 9:16 (1080×1920) | 1:1 | 4:5 | 1280x720 (любой свой)
+  &sec=30 (сама остановится через 30 с)  &fit=cover (заполнить, обрезав края; по умолчанию целиком)  &mic=1 (микрофон)  &audio=0 (без звука экрана)  &tl=0 (не класть на монтажный стол)
+  Откроется большая кнопка «Записать» — нажать её, браузер спросит, что записывать (экран, окно, вкладку): выбрать и нажать «Поделиться».
+JS: await necap.record.start({size:"9:16"})  ·  await necap.record.stop() → id медиа  ·  necap.record.active()  ·  necap.lastRecording (File)
+Просмотр результата: await necap.preview({max:36}) → картинка-лист кадров проекта (dataURL JPEG) — так ИИ видит ролик, не смотря его целиком.
+Порядок работы: записать → смонтировать командами (add text…, add sfx…, split…) → necap.preview() проверить → export.`;
 
 /* ============ state ============ */
 const S = {
@@ -582,8 +619,13 @@ function probe(m){
   return new Promise((res,rej)=>{
     const el=document.createElement(m.kind==="video"?"video":"audio");
     el.preload="auto"; el.muted=true; el.playsInline=true; el.src=m.url;
-    el.onloadedmetadata=()=>{ m.duration=isFinite(el.duration)?el.duration:10; if(m.kind==="video"){ m.w=el.videoWidth; m.h=el.videoHeight; el.currentTime=Math.min(0.5,m.duration/3); } else res(); };
-    el.onseeked=()=>{ try{ const c=document.createElement("canvas"); c.width=240; c.height=Math.round(240*(m.h||9)/(m.w||16)); c.getContext("2d").drawImage(el,0,0,c.width,c.height); m.thumb=c.toDataURL("image/jpeg",0.7);}catch(e){} res(); };
+    let fixing=false;
+    el.onloadedmetadata=()=>{
+      const go=()=>{ fixing=false; m.duration=isFinite(el.duration)?el.duration:10; if(m.kind==="video"){ m.w=el.videoWidth; m.h=el.videoHeight; el.currentTime=Math.min(0.5,m.duration/3); } else res(); };
+      if (isFinite(el.duration)) go();
+      else { fixing=true; el.ondurationchange=()=>{ if (fixing && isFinite(el.duration)) go(); }; el.currentTime=1e9; setTimeout(()=>{ if (fixing) go(); },4000); }   // у записей webm длина неизвестна — узнаём перемоткой в конец
+    };
+    el.onseeked=()=>{ if (fixing) return; try{ const c=document.createElement("canvas"); c.width=240; c.height=Math.round(240*(m.h||9)/(m.w||16)); c.getContext("2d").drawImage(el,0,0,c.width,c.height); m.thumb=c.toDataURL("image/jpeg",0.7);}catch(e){} res(); };
     el.onerror=()=>rej(new Error("load"));
   });
 }
@@ -1398,7 +1440,7 @@ const CMDS = {
     return "Звук отделён у "+made.length+" клип(ов): "+made.map(x=>x.video+"→"+x.audio).join(", ")+(skipped.length?" · пропущено: "+skipped.join("; "):""); },
   silence(a){ const c=ref(a.pos[0]); const r=silenceCut(c,{threshold:a.kv.threshold??-40,min:a.kv.min??0.5,pad:a.kv.pad??0.1}); return r.removed>0? `Вырезано тишины: ${r2(r.removed)} с, кусков: ${r.pieces}` : "Тишины длиннее порога не найдено"; },
   transition(a){ const c=ref(a.pos[0]); const tr=(a.pos[1]||a.kv.transition||"fade").toLowerCase(); if(!TRANS[tr]) throw new Error("Переходы: "+Object.keys(TRANS).join(", ")); c.transition=tr; if (a.kv.dur>0) c.transDur=a.kv.dur; if (a.kv.transDur>0) c.transDur=a.kv.transDur; return `${c.id}: переход ${tr} ${r2(c.transDur)} с`; },
-  new(){ S.p=newProject(); S.sel=null; seek(0); renderBin(); return "Новый пустой проект"; },
+  new(){ S.p=newProject(); S.sel=null; seek(0); setCanvasSize(1); renderBin(); return "Новый пустой проект"; },
   split(a){ const t=a.kv.at??S.t; let id=null; if (a.pos[0]) id=ref(a.pos[0]).id; const n=splitAt(t,id); if(!n) throw new Error("Под курсором "+fmt(t)+" нечего резать"); return "Разрезано клипов: "+n+" в "+fmt(t); },
   delete(a){ const c=ref(a.pos[0]); const n=deleteLinked([c.id]); return "Удалён "+c.id+(n>1?" вместе со связанным звуком/видео":""); },
   unlink(a){ const c=ref(a.pos[0]); const p=partner(c); if(!p) throw new Error(c.id+" ни с чем не связан"); delete c.link; delete p.link; c.unlinked=p.id; p.unlinked=c.id; return c.id+" и "+p.id+" больше не связаны"; },
@@ -1757,6 +1799,7 @@ function AI_BRIEF(){ return `Ты монтируешь видео в брауз�
 4) Повторяй, пока ролик не будет готов. Кнопка «Экспорт» справа сверху сохраняет видео.
 Файлы видео/фото/аудио импортируются кнопкой «Импортировать файлы» во вкладке «Медиа»; после этого у них появляются id вида m1, m2.
 Также можно мышью: перетаскивать клипы на таймлайне, тянуть их края, двигать объекты прямо в кадре.
+Записать ролик с экрана: открой NeCap со ссылкой ...necap.html?record=9:16 (или 16:9, 1:1, 4:5, auto, 1280x720), нажми большую красную кнопку «Записать экран», в окне браузера выбери, что записывать, и нажми «Поделиться». Остановить — кнопка «⏹ Стоп» во вкладке «Медиа» (или добавь в ссылку &sec=30). Запись сама ляжет на монтажный стол.
 
 ${REF}`; }
 
@@ -2006,9 +2049,133 @@ document.addEventListener("visibilitychange",()=>{
 function finishExport(){ const ex=S.exporting; if(!ex||!ex.rec) return; setTimeout(()=>{ if (ex.rec.state!=="inactive") ex.rec.stop(); },150); }
 $("#ex-abort").onclick=()=>{ const ex=S.exporting; if(!ex) return; ex.aborted=true; if (ex.rec){ pause(); ex.rec.stop(); } };
 
+/* ============ запись экрана ============ */
+// Любой размер: «как на экране» пишет поток как есть; остальные — рисуем кадр в холст нужного размера.
+// Тики идут из воркера: если вкладка NeCap в фоне (ты записываешь другое окно), обычные таймеры браузер тормозит.
+const REC_SIZES={"16:9":[1920,1080],"9:16":[1080,1920],"1:1":[1080,1080],"4:5":[1080,1350]};
+let REC=null;
+$("#rec-size").onchange=()=>{ $("#rec-custom").hidden=$("#rec-size").value!=="custom"; };
+function recUI(on){ $("#btn-rec").hidden=on; $("#recopts").hidden=on; $("#recon").hidden=!on; }
+async function startRecording(o={}){
+  if (REC) throw new Error("Запись уже идёт");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error("Этот браузер не умеет записывать экран");
+  const size=o.size||$("#rec-size").value, fit=o.fit||$("#rec-fit").value;
+  const wantSys=o.audio!=null?o.audio:$("#rec-sys").checked, wantMic=o.mic!=null?o.mic:$("#rec-mic").checked, toTimeline=o.timeline!=null?o.timeline:$("#rec-tl").checked;
+  const scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:wantSys});
+  let mic=null; if (wantMic){ try{ mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}); }catch(e){ toast("Микрофон не разрешён — пишу без него"); } }
+  const v=document.createElement("video"); v.muted=true; v.playsInline=true; v.srcObject=scr; await v.play().catch(()=>{});
+  await new Promise(r=>{ const t0=performance.now(); const w=()=>(v.videoWidth||performance.now()-t0>3000)?r():setTimeout(w,30); w(); });
+  let W=v.videoWidth||1280, H=v.videoHeight||720, canvas=null, worker=null;
+  if (size!=="auto"){
+    if (size==="custom"){ W=+(o.width||$("#rec-w").value)||1280; H=+(o.height||$("#rec-h").value)||720; }
+    else [W,H]=REC_SIZES[size]||[W,H];
+    if (o.width&&o.height&&size!=="custom"){ W=+o.width; H=+o.height; }
+    W=Math.max(160,Math.min(3840,Math.round(W/2)*2)); H=Math.max(160,Math.min(3840,Math.round(H/2)*2));
+    canvas=document.createElement("canvas"); canvas.width=W; canvas.height=H; const x=canvas.getContext("2d");
+    const draw=()=>{ const vw=v.videoWidth, vh=v.videoHeight; if(!vw) return; const k=fit==="cover"?Math.max(W/vw,H/vh):Math.min(W/vw,H/vh); const dw=vw*k, dh=vh*k;
+      x.fillStyle="#000"; x.fillRect(0,0,W,H); x.drawImage(v,(W-dw)/2,(H-dh)/2,dw,dh); };
+    worker=new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),33)"],{type:"text/javascript"})));
+    worker.onmessage=draw; draw();
+  }
+  // звук: экран + микрофон смешиваем в одну дорожку
+  const aTracks=[...scr.getAudioTracks(),...(mic?mic.getAudioTracks():[])]; let ac=null, audio=[];
+  if (aTracks.length>1){ ac=new AudioContext(); const dest=ac.createMediaStreamDestination(); for (const t of aTracks) ac.createMediaStreamSource(new MediaStream([t])).connect(dest); audio=dest.stream.getAudioTracks(); }
+  else audio=aTracks;
+  const out=new MediaStream([...(canvas?canvas.captureStream(30).getVideoTracks():scr.getVideoTracks()),...audio]);
+  const mimes=["video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm","video/mp4"];
+  const mime=mimes.find(m=>{ try{ return MediaRecorder.isTypeSupported(m); }catch(e){ return false; } })||"";
+  const rec=new MediaRecorder(out,{mimeType:mime||undefined,videoBitsPerSecond:Math.max(W,H)>=1600?10e6:6e6});
+  const chunks=[]; rec.ondataavailable=e=>{ if(e.data&&e.data.size) chunks.push(e.data); };
+  rec.start(1000);
+  const t0=performance.now();
+  const timer=setInterval(()=>{ const t=(performance.now()-t0)/1000; $("#rec-time").textContent=fmtTime?fmtTime(t):t.toFixed(0); },500);
+  REC={scr,mic,v,rec,chunks,t0,timer,worker,ac,toTimeline,W,H,mime};
+  $("#rec-info").textContent=W+"×"+H;
+  recUI(true);
+  scr.getVideoTracks()[0].addEventListener("ended",()=>stopRecording());   // «Закрыть доступ» в самом браузере
+  toast("Идёт запись экрана "+W+"×"+H);
+  return {width:W,height:H};
+}
+async function stopRecording(){
+  const R=REC; if (!R) return null; REC=null;
+  clearInterval(R.timer); if (R.worker) R.worker.terminate();
+  const secs=(performance.now()-R.t0)/1000;
+  await new Promise(r=>{ if (R.rec.state==="inactive") return r(); R.rec.onstop=r; R.rec.stop(); });
+  for (const t of R.scr.getTracks()) t.stop(); if (R.mic) for (const t of R.mic.getTracks()) t.stop(); if (R.ac) R.ac.close();
+  recUI(false);
+  if (!R.chunks.length){ toast("Запись пустая"); return null; }
+  const type=(R.chunks[0].type||R.mime||"video/webm").split(";")[0];
+  const d=new Date(), pad=n=>String(n).padStart(2,"0");
+  const name=`Запись экрана ${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.${type.includes("mp4")?"mp4":"webm"}`;
+  const file=new File(R.chunks,name,{type}); if (window.necap) window.necap.lastRecording=file;
+  const wasEmpty=!S.p.clips.length;
+  // пустой проект: формат проекта берём по записи (9:16 → вертикальный проект и т.д.)
+  if (wasEmpty && R.toTimeline){ const r=Object.keys(RATIOS).find(k=>{ const [w,h]=RATIOS[k]; return Math.abs(w/h-R.W/R.H)<0.02; }); if (r) S.p.ratio=r; setCanvasSize(1); }
+  await importFiles([file],{autoAdd:R.toTimeline && wasEmpty});
+  const id=Object.keys(S.media).find(k=>S.media[k].name===name);
+  if (id && S.media[id] && (!S.media[id].duration || S.media[id].duration===10) && secs>0){ S.media[id].duration=secs; S.p.mediaMeta[id].duration=secs; }
+  if (id && R.toTimeline && S.p.clips.some(c=>c.mediaId!==id)){ snapshot(); try{ addMedia(id); }catch(e){} changed(); }
+  toast(`Запись ${Math.round(secs)} с добавлена${R.toTimeline?" на монтажный стол":" в «Медиа»"}`);
+  return id||null;
+}
+// ссылка-команда: necap.html?record=9:16&sec=30&mic=1&fit=cover
+function recFromLink(){
+  const q=new URLSearchParams(location.search); if (!q.has("record")) return;
+  let size=(q.get("record")||"auto").toLowerCase(); const o={timeline:q.get("tl")!=="0", fit:q.get("fit")==="cover"?"cover":"contain", mic:q.get("mic")==="1", audio:q.get("audio")!=="0"};
+  const m=size.match(/^(\d{3,4})\s*[x×*]\s*(\d{3,4})$/); if (m){ o.size="custom"; o.width=+m[1]; o.height=+m[2]; }
+  else o.size=(REC_SIZES[size]||size==="auto")?size:"auto";
+  const sec=Math.max(0,+q.get("sec")||0);
+  // показать выбранное и в обычных настройках
+  $("#rec-size").value=o.size; $("#rec-custom").hidden=o.size!=="custom"; if (m){ $("#rec-w").value=o.width; $("#rec-h").value=o.height; }
+  $("#rec-fit").value=o.fit; $("#rec-mic").checked=o.mic; $("#rec-sys").checked=o.audio; $("#rec-tl").checked=o.timeline;
+  const [w,h]=o.size==="custom"?[o.width,o.height]:(REC_SIZES[o.size]||[]);
+  const label=o.size==="auto"?"как на экране":(o.size==="custom"?"свой":o.size)+(w?` · ${w}×${h}`:"");
+  const go=()=>startRecording(o).then(()=>{ ov.remove(); if (sec) setTimeout(()=>{ if (REC) stopRecording(); },sec*1000); })
+    .catch(e=>{ if (e && e.name!=="NotAllowedError") toast("Запись: "+(e.message||e)); });
+  const ov=document.createElement("div"); ov.id="recgo";
+  ov.innerHTML=`<button class="x" title="Закрыть">✕</button><div><button id="recgo-btn">🔴 Записать экран</button><p>Размер: <b>${label}</b>${sec?` · сама остановится через ${sec} с`:""}${o.mic?" · с микрофоном":""}<br>Браузер спросит, что записывать — выбери экран, окно или вкладку и нажми «Поделиться».</p></div>`;
+  document.body.appendChild(ov);
+  ov.querySelector("#recgo-btn").onclick=go; ov.querySelector(".x").onclick=()=>ov.remove();
+  // браузер, где запись разрешена заранее (особый ярлык Chrome), начнёт сразу и без кнопки
+  if (q.get("auto")==="1") go();
+}
+$("#btn-rec").onclick=()=>startRecording().catch(e=>{ if (e && e.name!=="NotAllowedError") toast("Запись: "+(e.message||e)); });
+$("#btn-rec-stop").onclick=()=>stopRecording();
+const fmtTime=t=>{ t=Math.max(0,t); const m=Math.floor(t/60), s=Math.floor(t-m*60); return m+":"+String(s).padStart(2,"0"); };
+
+// просмотр проекта «листом кадров» (как M2S2): чтобы ИИ видел, что получилось, не смотря всё видео
+async function previewSheet(o={}){
+  const dur=duration(); if (!(dur>0)) throw new Error("Проект пустой");
+  const max=Math.max(1,Math.min(o.max||36,100)), every=o.every||Math.max(0.5,dur/max);
+  const was=S.playing; pause();
+  const tw=o.width||(cv.width>=cv.height?320:180), th=Math.round(tw*cv.height/cv.width);
+  const shots=[]; const tick=()=>new Promise(r=>{ let ok=false; const f=()=>{ if(!ok){ ok=true; r(); } }; requestAnimationFrame(()=>requestAnimationFrame(f)); setTimeout(f,150); });   // в фоне rAF не идёт — не зависаем
+  for (let t=0; t<dur && shots.length<max; t+=every){
+    seek(t);
+    // сами перематываем видео нужных клипов (в фоновой вкладке NeCap этого не делает)
+    const waits=[]; for (const c of S.p.clips){ if (!(t>=c.start && t<end(c))) continue; const el=getEl(c); if (!el) continue; const want=(c.in||0)+(t-c.start)*(c.speed||1); if (Math.abs(el.currentTime-want)>0.03){ waits.push(Promise.race([new Promise(r=>el.addEventListener("seeked",r,{once:true})),new Promise(r=>setTimeout(r,1500))])); el.currentTime=want; } }
+    await Promise.all(waits);
+    try{ draw(S.t); }catch(e){} await tick(); await new Promise(r=>setTimeout(r,o.wait||180)); try{ draw(S.t); }catch(e){} await tick();
+    const c=document.createElement("canvas"); c.width=tw; c.height=th; c.getContext("2d").drawImage(cv,0,0,tw,th); shots.push({t,c});
+  }
+  const cols=Math.ceil(Math.sqrt(shots.length*(tw>=th?0.75:1.6))), rows=Math.ceil(shots.length/cols), pad=4, lab=18;
+  const sh=document.createElement("canvas"); sh.width=cols*(tw+pad)+pad; sh.height=rows*(th+lab+pad)+pad+22;
+  const x=sh.getContext("2d"); x.fillStyle="#0b0f14"; x.fillRect(0,0,sh.width,sh.height);
+  x.fillStyle="#22e06b"; x.font="bold 14px system-ui"; x.fillText(`NeCap · ${S.p.name||""} · ${fmtTime(dur)} · ${shots.length} кадров`,pad+2,16);
+  shots.forEach((f,k)=>{ const cx=pad+(k%cols)*(tw+pad), cy=22+pad+Math.floor(k/cols)*(th+lab+pad); x.drawImage(f.c,cx,cy+lab); x.fillStyle="#fff"; x.font="bold 13px system-ui"; x.fillText(`#${k+1}  ${fmtTime(f.t)}`,cx+2,cy+13); });
+  seek(0); if (was) play();
+  return sh.toDataURL("image/jpeg",0.85);
+}
+
+setTimeout(recFromLink,300);
+
 /* ============ public API for agents ============ */
-window.necap={ version:"2.1", autocaptions:(id,o)=>autoCaptions(ref(id),o||{}), run:(script)=>runScript(script), state:()=>summary(), stateText, help:()=>REF,
-  play, pause, seek:(t)=>{seek(parseTime(t)); return S.t;}, export:openExport, importFiles };
+window.necap={ version:"2.2", autocaptions:(id,o)=>autoCaptions(ref(id),o||{}), run:(script)=>runScript(script), state:()=>summary(), stateText, help:()=>REF,
+  play, pause, seek:(t)=>{seek(parseTime(t)); return S.t;}, export:openExport, importFiles,
+  // запись экрана: start({size:"auto|16:9|9:16|1:1|4:5|custom", width, height, fit:"contain|cover", audio, mic, timeline}) — браузер сам спросит человека, что записывать
+  record:{ start:startRecording, stop:stopRecording, active:()=>!!REC },
+  // посмотреть, что получилось: лист кадров проекта (dataURL jpeg), {max:36, every:сек}
+  preview:previewSheet };
 
 /* ============ boot ============ */
 function boot(){
