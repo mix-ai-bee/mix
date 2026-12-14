@@ -68,6 +68,8 @@ select.sel{height:32px;border-radius:8px;border:1px solid var(--line2);backgroun
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .bin{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .mitem{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel2);cursor:grab}
+#rechint{position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:9500;max-width:min(680px,94vw);background:#2a1214;border:1px solid #ff4d4d;color:#f3e6e6;padding:14px 18px;border-radius:14px;font-size:14px;line-height:1.5;box-shadow:0 10px 40px #0008}
+#rechint code{word-break:break-all;color:#ffd27a}
 #recgo{position:fixed;inset:0;z-index:9000;background:rgba(5,7,10,.78);display:grid;place-items:center}
 #recgo button{font-size:28px;font-weight:900;padding:28px 44px;border-radius:22px;border:0;background:#ff4d4d;color:#fff;cursor:pointer;box-shadow:0 10px 40px #ff4d4d66}
 #recgo p{color:#cfd8e3;text-align:center;margin:14px 0 0;font-size:15px}
@@ -446,7 +448,7 @@ new (пустой проект) | undo | redo | clear (очистить тайм
 Ссылка: necap.html?record=9:16  — размеры: auto (как на экране) | 16:9 (1920×1080) | 9:16 (1080×1920) | 1:1 | 4:5 | 1280x720 (любой свой)
   &sec=30 (сама остановится через 30 с)  &fit=cover (заполнить, обрезав края; по умолчанию целиком)  &mic=1 (микрофон)  &audio=0 (без звука экрана)  &tl=0 (не класть на монтажный стол)
   Откроется большая кнопка «Записать» — нажать её, браузер спросит, что записывать (экран, окно, вкладку): выбрать и нажать «Поделиться».
-JS: await necap.record.start({size:"9:16"})  ·  await necap.record.stop() → id медиа  ·  necap.record.active()  ·  necap.lastRecording (File)
+JS: await necap.record.start({size:"9:16"})  ·  await necap.record.stop() → id медиа  ·  necap.record.active()  ·  necap.record.status() — "no_picker" значит: этот браузер не показал окно выбора, открой ссылку в обычном Chrome/Edge  ·  necap.lastRecording (File)
 Просмотр результата: await necap.preview({max:36}) → картинка-лист кадров проекта (dataURL JPEG) — так ИИ видит ролик, не смотря его целиком.
 Порядок работы: записать → смонтировать командами (add text…, add sfx…, split…) → necap.preview() проверить → export.`;
 
@@ -2053,7 +2055,16 @@ $("#ex-abort").onclick=()=>{ const ex=S.exporting; if(!ex) return; ex.aborted=tr
 // Любой размер: «как на экране» пишет поток как есть; остальные — рисуем кадр в холст нужного размера.
 // Тики идут из воркера: если вкладка NeCap в фоне (ты записываешь другое окно), обычные таймеры браузер тормозит.
 const REC_SIZES={"16:9":[1920,1080],"9:16":[1080,1920],"1:1":[1080,1080],"4:5":[1080,1350]};
-let REC=null;
+let REC=null, recStatus="idle";
+function recHint(on){
+  let b=document.getElementById("rechint");
+  if (!on){ if (b) b.remove(); return; }
+  if (b) return;
+  b=document.createElement("div"); b.id="rechint";
+  b.innerHTML=`<b>Окно «Что записать?» не появилось.</b><br>Этот браузер (скорее всего, встроенный в другое приложение) не умеет записывать экран.<br>Открой эту ссылку в обычном <b>Chrome</b> или <b>Edge</b>: <code>${location.href.replace(/[<>&"]/g,"")}</code><br><span style="opacity:.7">Если окно всё-таки открыто где-то сзади — просто выбери экран и нажми «Поделиться».</span> <button class="btn sm">Понятно</button>`;
+  b.querySelector("button").onclick=()=>b.remove();
+  document.body.appendChild(b); toast("Окно выбора записи не появилось — см. подсказку");
+}
 $("#rec-size").onchange=()=>{ $("#rec-custom").hidden=$("#rec-size").value!=="custom"; };
 function recUI(on){ $("#btn-rec").hidden=on; $("#recopts").hidden=on; $("#recon").hidden=!on; }
 async function startRecording(o={}){
@@ -2061,7 +2072,13 @@ async function startRecording(o={}){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) throw new Error("Этот браузер не умеет записывать экран");
   const size=o.size||$("#rec-size").value, fit=o.fit||$("#rec-fit").value;
   const wantSys=o.audio!=null?o.audio:$("#rec-sys").checked, wantMic=o.mic!=null?o.mic:$("#rec-mic").checked, toTimeline=o.timeline!=null?o.timeline:$("#rec-tl").checked;
-  const scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:wantSys});
+  // если окно «Что записать?» так и не появилось (встроенные браузеры приложений его не умеют) — говорим об этом, а не молчим
+  recStatus="picker";
+  const hintT=setTimeout(()=>{ if (recStatus==="picker"){ recStatus="no_picker"; recHint(true); } },10000);
+  let scr;
+  try{ scr=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:30},audio:wantSys}); }
+  catch(e){ clearTimeout(hintT); recHint(false); recStatus=e&&e.name==="NotAllowedError"?"cancelled":"error"; throw e; }
+  clearTimeout(hintT); recHint(false); recStatus="recording";
   let mic=null; if (wantMic){ try{ mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}); }catch(e){ toast("Микрофон не разрешён — пишу без него"); } }
   const v=document.createElement("video"); v.muted=true; v.playsInline=true; v.srcObject=scr; await v.play().catch(()=>{});
   await new Promise(r=>{ const t0=performance.now(); const w=()=>(v.videoWidth||performance.now()-t0>3000)?r():setTimeout(w,30); w(); });
@@ -2101,6 +2118,7 @@ async function stopRecording(){
   clearInterval(R.timer); if (R.worker) R.worker.terminate();
   const secs=(performance.now()-R.t0)/1000;
   await new Promise(r=>{ if (R.rec.state==="inactive") return r(); R.rec.onstop=r; R.rec.stop(); });
+  recStatus="idle";
   for (const t of R.scr.getTracks()) t.stop(); if (R.mic) for (const t of R.mic.getTracks()) t.stop(); if (R.ac) R.ac.close();
   recUI(false);
   if (!R.chunks.length){ toast("Запись пустая"); return null; }
@@ -2173,7 +2191,8 @@ setTimeout(recFromLink,300);
 window.necap={ version:"2.2", autocaptions:(id,o)=>autoCaptions(ref(id),o||{}), run:(script)=>runScript(script), state:()=>summary(), stateText, help:()=>REF,
   play, pause, seek:(t)=>{seek(parseTime(t)); return S.t;}, export:openExport, importFiles,
   // запись экрана: start({size:"auto|16:9|9:16|1:1|4:5|custom", width, height, fit:"contain|cover", audio, mic, timeline}) — браузер сам спросит человека, что записывать
-  record:{ start:startRecording, stop:stopRecording, active:()=>!!REC },
+  // status(): idle | picker (ждём выбор в окне браузера) | no_picker (окно за 10 с не появилось — браузер не умеет запись) | recording | cancelled | error
+  record:{ start:startRecording, stop:stopRecording, active:()=>!!REC, status:()=>recStatus },
   // посмотреть, что получилось: лист кадров проекта (dataURL jpeg), {max:36, every:сек}
   preview:previewSheet };
 
